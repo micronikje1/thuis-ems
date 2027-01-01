@@ -1,0 +1,46 @@
+name: Probleem melden
+description: Er werkt iets niet zoals verwacht
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Gaat er iets mis met de batterij?** Zet eerst *Thuis EMS stuurt de batterij* uit.
+        Dit formulier is openbaar. Haal namen, adressen, e-mailadressen, wachtwoorden en sleutels weg, ook uit schermafdrukken en logregels.
+  - type: textarea
+    id: wat
+    attributes:
+      label: Wat gebeurt er, en wat had je verwacht?
+    validations:
+      required: true
+  - type: input
+    id: versie
+    attributes:
+      label: Versie van Thuis EMS
+      placeholder: 0.33.6b1
+    validations:
+      required: true
+  - type: input
+    id: ha
+    attributes:
+      label: Versie van Home Assistant
+    validations:
+      required: true
+  - type: input
+    id: apparatuur
+    attributes:
+      label: Omvormer, batterij en integratie daarvoor
+    validations:
+      required: true
+  - type: dropdown
+    id: stuurt
+    attributes:
+      label: Stuurde het EMS op dat moment de batterij?
+      options: ["Ja", "Nee", "Weet ik niet"]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Meldingen van het tabblad Diagnose en logregels
+      render: text

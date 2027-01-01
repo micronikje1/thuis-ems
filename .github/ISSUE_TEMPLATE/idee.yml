@@ -1,0 +1,15 @@
+name: Idee
+description: Een verbetering voorstellen
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idee
+    attributes:
+      label: Wat wil je verbeteren, en waarom?
+    validations:
+      required: true
+  - type: input
+    id: doel
+    attributes:
+      label: Bij welke doelstelling hoort het? (optioneel)
+      description: Zie DOELSTELLINGEN.md

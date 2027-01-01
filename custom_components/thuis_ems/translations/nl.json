@@ -1,0 +1,134 @@
+{
+  "title": "Thuis EMS",
+  "config": {
+    "step": {
+      "net": {
+        "title": "Netmeter en zon",
+        "description": "Kies de sensoren van je slimme meter en zonnepanelen. Alle drie de fasen zijn nodig: zonder vermogen, stroom en spanning per fase laat het EMS de batterij stilstaan.\n\nNa de installatie stuurt het EMS nog niets aan.\n\n{detail}",
+        "data": {
+          "net": "Netvermogen",
+          "fase_vermogen_1": "Vermogen fase 1",
+          "fase_vermogen_2": "Vermogen fase 2",
+          "fase_vermogen_3": "Vermogen fase 3",
+          "fase_stroom_1": "Stroom fase 1",
+          "fase_stroom_2": "Stroom fase 2",
+          "fase_stroom_3": "Stroom fase 3",
+          "fase_spanning_1": "Spanning fase 1",
+          "fase_spanning_2": "Spanning fase 2",
+          "fase_spanning_3": "Spanning fase 3",
+          "opwek": "Zonvermogen"
+        },
+        "data_description": {
+          "net": "W of kW. Plus is afname, min is teruglevering.",
+          "fase_vermogen_1": "W of kW. Plus is afname, min is teruglevering.",
+          "opwek": "W of kW, altijd positief."
+        }
+      },
+      "batterij": {
+        "title": "Batterij",
+        "description": "Kies de sensoren van de batterij en de omvormer.\n\n{detail}",
+        "data": {
+          "batterij_vermogen": "Batterijvermogen",
+          "batterij_ontladen_positief": "Plus betekent ontladen",
+          "laadstand": "Laadstand",
+          "bms_spanning": "Batterijspanning volgens het BMS",
+          "bms_laadstroom": "Hoogste laadstroom volgens het BMS",
+          "bms_ontlaadstroom": "Hoogste ontlaadstroom volgens het BMS",
+          "temperatuur": "Temperatuur van de omvormer"
+        },
+        "data_description": {
+          "batterij_vermogen": "W of kW aan de batterijzijde, in één sensor met plus en min.",
+          "batterij_ontladen_positief": "Uit als plus bij jouw sensor laden betekent. Controleer dit: een verkeerd teken geeft verkeerde opdrachten.",
+          "bms_laadstroom": "A. Dit is de grens die de batterij zelf doorgeeft, niet de gemeten stroom.",
+          "bms_ontlaadstroom": "A. Dit is de grens die de batterij zelf doorgeeft, niet de gemeten stroom."
+        }
+      },
+      "omvormer": {
+        "title": "Omvormer",
+        "description": "Kies de schakelaars en vermogens waarmee Home Assistant de omvormer op afstand laat laden en ontladen (RC, remote control).\n\n{detail}",
+        "data": {
+          "laden_schakelaar": "Schakelaar geforceerd laden",
+          "ontladen_schakelaar": "Schakelaar geforceerd ontladen",
+          "laden_vermogen": "Vermogen geforceerd laden",
+          "ontladen_vermogen": "Vermogen geforceerd ontladen",
+          "laden_eindtijden": "Eindtijden laden (optioneel)",
+          "ontladen_eindtijden": "Eindtijden ontladen (optioneel)",
+          "werkmodus": "Werkmodus van de omvormer (optioneel)",
+          "werkmodus_verwacht": "Verwachte werkmodus (optioneel)",
+          "concurrenten": "Andere regelingen van de batterij (optioneel)",
+          "externe_noodstop": "Eigen stopschakelaar (optioneel)"
+        },
+        "data_description": {
+          "laden_eindtijden": "Het EMS zet deze op 23:59 bij laden en op 00:00 bij stoppen.",
+          "ontladen_eindtijden": "Het EMS zet deze op 23:59 bij ontladen en op 00:00 bij stoppen.",
+          "werkmodus_verwacht": "Het EMS meldt een afwijking en wijzigt de werkmodus niet. Gebruikt met: Self-Use + TOU.",
+          "concurrenten": "Staat een hiervan aan, dan weigert het EMS te sturen of stopt het.",
+          "externe_noodstop": "Aan betekent: beide richtingen uit."
+        }
+      },
+      "prijzen": {
+        "title": "Prijzen, zon en tellers",
+        "description": "Alleen de prijssensor is verplicht. Zonder zonverwachting rekent het EMS met de laagste opwek van de laatste dagen.\n\n{detail}",
+        "data": {
+          "prijzen": "Kwartierprijs van Zonneplan",
+          "marktprijzen": "Marktprijzen (optioneel)",
+          "zon": "Zonverwachting van Solcast (optioneel)",
+          "teller_afname": "Tellers afname (optioneel)",
+          "teller_levering": "Tellers teruglevering (optioneel)",
+          "teller_opwek": "Teller zonne-energie (optioneel)",
+          "buitentemperatuur": "Buitentemperatuur (optioneel)",
+          "airco": "Airco (optioneel)",
+          "airco_teller": "Energieteller airco (optioneel)",
+          "toestellen": "Energietellers van andere apparaten (optioneel)"
+        },
+        "data_description": {
+          "prijzen": "De sensor met het attribuut forecast.",
+          "marktprijzen": "Een sensor met de attributen times en prices, in euro per kWh inclusief btw. Alleen voor een schatting als de prijs van Zonneplan ontbreekt.",
+          "zon": "De sensoren voor vandaag en morgen, met het attribuut detailedForecast.",
+          "teller_afname": "kWh. Kies alle tarieven; zij worden opgeteld.",
+          "teller_levering": "kWh. Kies alle tarieven; zij worden opgeteld.",
+          "buitentemperatuur": "De eerste geldige telt. Een tweede sensor dient als controle.",
+          "airco_teller": "kWh. Nodig om het verbruik van de airco apart te leren."
+        }
+      },
+      "grenzen": {
+        "title": "Grenzen en rekenwaarden",
+        "description": "De grenzen voor laadstand, vermogen en fase kunnen alleen strenger worden dan 10 tot 95%, 9.000 W en 25 A.\n\n{detail}",
+        "data": {
+          "capaciteit_kwh": "Capaciteit van de batterij",
+          "max_w": "Hoogste vermogen",
+          "fase_a": "Hoofdzekering per fase",
+          "soc_min": "Laagste laadstand",
+          "soc_max": "Hoogste laadstand",
+          "rendement": "Rendement heen en terug",
+          "slijtage": "Slijtage per geladen kWh",
+          "herstel_laden": "Bijladen op de ondergrens",
+          "saldering_overschot": "In 2026 meer teruggeleverd dan afgenomen",
+          "teruggeleverd_dit_jaar_kwh": "Al teruggeleverd dit jaar (optioneel)",
+          "melddienst": "Meldingen sturen via (optioneel)"
+        },
+        "data_description": {
+          "max_w": "Batterijzijde, voor laden en ontladen.",
+          "fase_a": "Het EMS werkt tot 95% van deze waarde.",
+          "soc_min": "Het EMS ontlaadt tot 1% hierboven.",
+          "herstel_laden": "Laadt bij tot 1% boven de laagste laadstand, zo nodig uit het net.",
+          "saldering_overschot": "Telt alleen voor kwartieren van voor 1 januari 2027.",
+          "teruggeleverd_dit_jaar_kwh": "Alleen nodig als je midden in het jaar begint. Boven 7.500 kWh vervalt de zonnebonus.",
+          "melddienst": "Bijvoorbeeld notify.mobile_app_telefoon. Leeg: alleen meldingen in Home Assistant."
+        }
+      }
+    },
+    "error": {
+      "eenheid": "De eenheid past niet bij dit veld.",
+      "attribuut": "Deze sensor heeft niet het attribuut dat het EMS leest.",
+      "dubbel": "Deze entiteit is hierboven al gekozen.",
+      "werkmodus": "Vul de werkmodus en de verwachte waarde allebei in, of geen van beide.",
+      "dienst": "Gebruik de vorm notify.naam.",
+      "grenzen": "Deze grenzen zijn niet toegestaan."
+    },
+    "abort": {
+      "reconfigure_successful": "De instellingen zijn opgeslagen. Sturen staat uit; zet het zelf weer aan.",
+      "single_instance_allowed": "Thuis EMS is al ingesteld."
+    }
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "title": "Thuis EMS",
+  "config": {
+    "step": {
+      "net": {
+        "title": "Grid meter and solar",
+        "description": "Choose the sensors of your smart meter and solar panels. All three phases are required: without power, current and voltage per phase the EMS keeps the battery idle.\n\nAfter installation the EMS does not control anything yet.\n\n{detail}",
+        "data": {
+          "net": "Grid power",
+          "fase_vermogen_1": "Power phase 1",
+          "fase_vermogen_2": "Power phase 2",
+          "fase_vermogen_3": "Power phase 3",
+          "fase_stroom_1": "Current phase 1",
+          "fase_stroom_2": "Current phase 2",
+          "fase_stroom_3": "Current phase 3",
+          "fase_spanning_1": "Voltage phase 1",
+          "fase_spanning_2": "Voltage phase 2",
+          "fase_spanning_3": "Voltage phase 3",
+          "opwek": "Solar power"
+        },
+        "data_description": {
+          "net": "W or kW. Positive is import, negative is export.",
+          "fase_vermogen_1": "W or kW. Positive is import, negative is export.",
+          "opwek": "W or kW, always positive."
+        }
+      },
+      "batterij": {
+        "title": "Battery",
+        "description": "Choose the sensors of the battery and the inverter.\n\n{detail}",
+        "data": {
+          "batterij_vermogen": "Battery power",
+          "batterij_ontladen_positief": "Positive means discharging",
+          "laadstand": "State of charge",
+          "bms_spanning": "Battery voltage from the BMS",
+          "bms_laadstroom": "Maximum charge current from the BMS",
+          "bms_ontlaadstroom": "Maximum discharge current from the BMS",
+          "temperatuur": "Inverter temperature"
+        },
+        "data_description": {
+          "batterij_vermogen": "W or kW on the battery side, one signed sensor.",
+          "batterij_ontladen_positief": "Turn off if positive means charging for your sensor. Check this: a wrong sign causes wrong commands.",
+          "bms_laadstroom": "A. This is the limit reported by the battery, not the measured current.",
+          "bms_ontlaadstroom": "A. This is the limit reported by the battery, not the measured current."
+        }
+      },
+      "omvormer": {
+        "title": "Inverter",
+        "description": "Choose the switches and power settings that let Home Assistant force charging and discharging (RC, remote control).\n\n{detail}",
+        "data": {
+          "laden_schakelaar": "Force charge switch",
+          "ontladen_schakelaar": "Force discharge switch",
+          "laden_vermogen": "Force charge power",
+          "ontladen_vermogen": "Force discharge power",
+          "laden_eindtijden": "Charge end times (optional)",
+          "ontladen_eindtijden": "Discharge end times (optional)",
+          "werkmodus": "Inverter work mode (optional)",
+          "werkmodus_verwacht": "Expected work mode (optional)",
+          "concurrenten": "Other battery controllers (optional)",
+          "externe_noodstop": "Your own stop switch (optional)"
+        },
+        "data_description": {
+          "laden_eindtijden": "The EMS sets these to 23:59 when charging and to 00:00 when stopping.",
+          "ontladen_eindtijden": "The EMS sets these to 23:59 when discharging and to 00:00 when stopping.",
+          "werkmodus_verwacht": "The EMS reports a difference and does not change the work mode. Used with: Self-Use + TOU.",
+          "concurrenten": "If one of these is on, the EMS refuses to take control or stops.",
+          "externe_noodstop": "On means: both directions off."
+        }
+      },
+      "prijzen": {
+        "title": "Prices, solar and meters",
+        "description": "Only the price sensor is required. Without a solar forecast the EMS uses the lowest production of the last days.\n\n{detail}",
+        "data": {
+          "prijzen": "Zonneplan quarter-hourly price",
+          "marktprijzen": "Market prices (optional)",
+          "zon": "Solcast forecast (optional)",
+          "teller_afname": "Import meters (optional)",
+          "teller_levering": "Export meters (optional)",
+          "teller_opwek": "Solar energy meter (optional)",
+          "buitentemperatuur": "Outdoor temperature (optional)",
+          "airco": "Air conditioner (optional)",
+          "airco_teller": "Air conditioner energy meter (optional)",
+          "toestellen": "Energy meters of other appliances (optional)"
+        },
+        "data_description": {
+          "prijzen": "The sensor with the forecast attribute.",
+          "marktprijzen": "A sensor with the attributes times and prices, in euro per kWh including VAT. Only used to estimate a missing Zonneplan price.",
+          "zon": "The sensors for today and tomorrow, with the detailedForecast attribute.",
+          "teller_afname": "kWh. Choose all tariffs; they are added up.",
+          "teller_levering": "kWh. Choose all tariffs; they are added up.",
+          "buitentemperatuur": "The first valid one counts. A second sensor is used as a check.",
+          "airco_teller": "kWh. Needed to learn the consumption of the air conditioner separately."
+        }
+      },
+      "grenzen": {
+        "title": "Limits and model values",
+        "description": "The limits for state of charge, power and phase current can only be stricter than 10 to 95%, 9,000 W and 25 A.\n\n{detail}",
+        "data": {
+          "capaciteit_kwh": "Battery capacity",
+          "max_w": "Maximum power",
+          "fase_a": "Main fuse per phase",
+          "soc_min": "Lowest state of charge",
+          "soc_max": "Highest state of charge",
+          "rendement": "Round-trip efficiency",
+          "slijtage": "Wear per charged kWh",
+          "herstel_laden": "Recharge at the lower limit",
+          "saldering_overschot": "Exported more than imported in 2026",
+          "teruggeleverd_dit_jaar_kwh": "Already exported this year (optional)",
+          "melddienst": "Send notifications via (optional)"
+        },
+        "data_description": {
+          "max_w": "Battery side, for charging and discharging.",
+          "fase_a": "The EMS works up to 95% of this value.",
+          "soc_min": "The EMS discharges to 1% above this.",
+          "herstel_laden": "Recharges to 1% above the lowest state of charge, from the grid if needed.",
+          "saldering_overschot": "Only counts for quarters before 1 January 2027.",
+          "teruggeleverd_dit_jaar_kwh": "Only needed when you start during the year. Above 7,500 kWh the solar bonus ends.",
+          "melddienst": "For example notify.mobile_app_phone. Empty: only notifications in Home Assistant."
+        }
+      }
+    },
+    "error": {
+      "eenheid": "The unit does not fit this field.",
+      "attribuut": "This sensor lacks the attribute the EMS reads.",
+      "dubbel": "This entity is already used above.",
+      "werkmodus": "Fill in both the work mode and the expected value, or neither.",
+      "dienst": "Use the form notify.name.",
+      "grenzen": "These limits are not allowed."
+    },
+    "abort": {
+      "reconfigure_successful": "The settings are saved. Control is off; turn it on again yourself.",
+      "single_instance_allowed": "Thuis EMS is already configured."
+    }
+  }
+}

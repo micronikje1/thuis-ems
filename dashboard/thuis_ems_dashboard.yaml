@@ -1,0 +1,1200 @@
+# Dashboard van Thuis EMS. Gebruikt alleen entiteiten die de integratie zelf maakt (thuis_ems_...).
+# Plaatsen: Instellingen > Dashboards > Dashboard toevoegen > Nieuw dashboard vanaf nul. Open het, kies het potlood,
+# de drie puntjes en Ruwe configuratie-editor, en vervang alles door dit bestand.
+# Nodig voor de grafieken: apexcharts-card (via HACS).
+title: Thuis EMS
+views:
+- title: ⚡ Nu
+  path: nu
+  type: masonry
+  cards:
+  - type: markdown
+    title: Wat doet het EMS nu?
+    content: |
+      {% set B = 'sensor.thuis_ems_besluit' %}{% set P = 'sensor.thuis_ems_plan' %}
+      {% if states[B] is none or states[P] is none %}
+      Thuis EMS is niet geladen. Zijn sensoren ontbreken.
+      {% else %}
+      {% set namen = {'laden':'Laden','ontladen':'Ontladen: de batterij voedt de woning','rust':'Rust: geen batterijopdracht'} %}
+      {% set g = state_attr('sensor.thuis_ems_diagnose','grenzen') or {} %}{% set stuurt = is_state('switch.thuis_ems_sturen','on') %}
+      {% set lft = as_timestamp(now()) - as_timestamp(state_attr(P,'berekend'),0) %}
+      ### {{ namen.get(states(B), states(B)) }}
+      {{ state_attr(B,'reden') }}
+
+      | | |
+      |---|---|
+      | Accu | **{{ states('sensor.thuis_ems_laadstand') }} %** · reserve {{ state_attr(P,'reserve') }} % · laaddoel {{ state_attr(P,'laaddoel') if state_attr(P,'netladen') else '–' }}{{ ' %' if state_attr(P,'netladen') else '' }} · grenzen {{ g.get('ontladen_tot','–') }} en {{ g.get('soc_max','–') }} % |
+      | Opdracht | {{ states('sensor.thuis_ems_opdracht') }} W (+ laden, − ontladen){{ ', beperkt door ' ~ state_attr(B,'beperking') if state_attr(B,'beperking') else '' }} |
+      | Plan | **{{ states(P) }}** |
+      | Bedrijfsstand | {{ states('select.thuis_ems_bedrijfsstand') }} |
+      | Prijs nu (afname) | {{ '%.3f'|format(states('sensor.thuis_ems_prijs')|float) ~ ' €/kWh' if is_number(states('sensor.thuis_ems_prijs')) else 'onbekend' }} |
+      {% if not stuurt %}
+
+      ⚠️ **Thuis EMS stuurt niet.** Wat hier staat is alleen berekend, met een denkbeeldige batterij. Actieve regelaar: {{ state_attr(B,'actieve_regelaar') }}.
+      {% endif %}{% if is_state('binary_sensor.thuis_ems_storing','on') %}
+
+      🔴 **Er is een kritieke afwijking.** Zie de kaart Meldingen op het tabblad Diagnose.
+      {% endif %}{% if lft > 240 %}
+
+      ⚠️ **Het plan is verouderd ({{ (lft/60)|round(0)|int }} min).** De regeling gebruikt dan de laatste geldige reserve en laadt niet uit het net.
+      {% endif %}
+      {% endif %}
+  - type: markdown
+    title: Verwachting van het plan (geen meting)
+    content: |-
+      {% set flow = state_attr('sensor.thuis_ems_plan','verloop') %}
+      {% set flow = flow if flow is sequence and flow is not string and flow is not mapping else [] %}
+      {% set nu = as_timestamp(now()) %}
+      {% set namen = {'N':'🔌 Laden uit het net','Z':'☀️ Laden uit zon','NZ':'🔌☀️ Laden uit net en zon','O':'🔋 Ontladen','-':'⏸️ Rust (het net levert)'} %}
+      {% set ns = namespace(b=[], k=none, a=0, e=0, wh=0, soc=0) %}
+      {% for r in flow if r is sequence and r is not string and r|length >= 5 and r[0]|float(0)+900 > nu %}
+        {% set t = r[0]|float(0) %}
+        {% set k = ('N' if r[1]|float(0) > 50 else '') ~ ('Z' if r[2]|float(0) > 50 else '') %}
+        {% set k = k if k else ('O' if r[3]|float(0) > 50 else '-') %}
+        {% set h = (t+900-[t,nu]|max)/3600 %}
+        {% set w = (r[1]|float(0)+r[2]|float(0)) if k in ['N','Z','NZ'] else (r[3]|float(0) if k == 'O' else 0) %}
+        {% if ns.k is not none and (k != ns.k or (t-ns.e)|abs > 1) %}
+          {% set ns.b = ns.b + [dict(k=ns.k,a=ns.a,e=ns.e,wh=ns.wh,soc=ns.soc)] %}{% set ns.k = none %}
+        {% endif %}
+        {% if ns.k is none %}{% set ns.k = k %}{% set ns.a = [t,nu]|max %}{% set ns.wh = 0 %}{% endif %}
+        {% set ns.e = t+900 %}{% set ns.wh = ns.wh + w*h %}{% set ns.soc = r[4] %}
+      {% endfor %}
+      {% if ns.k is not none %}{% set ns.b = ns.b + [dict(k=ns.k,a=ns.a,e=ns.e,wh=ns.wh,soc=ns.soc)] %}{% endif %}
+      {% if ns.b|length == 0 %}
+      Er is geen plan. Zonder prijs voor dit kwartier maakt het EMS geen plan; het huis wordt dan wel ondersteund.
+      {% else %}
+      {% set e = ns.b[0] %}{% set B = 'sensor.thuis_ems_besluit' %}{% set z = state_attr('sensor.thuis_ems_plan','zon_meting') or {} %}
+      {% macro watt(id) %}{{ states(id)|float|round(0)|int ~ ' W' if is_number(states(id)) else 'onbekend' }}{% endmacro %}
+      {% set accu = states('sensor.thuis_ems_batterij')|float(none) %}
+      **Nu gemeten: {{ 'accuvermogen onbekend' if accu is none else 'de accu staat stil' if accu|abs < 50 else 'de accu laadt met ' ~ accu|round(0)|int ~ ' W' if accu > 0 else 'de accu levert ' ~ (-accu)|round(0)|int ~ ' W' }}**, zon {{ watt('sensor.thuis_ems_zon') }}, huis {{ watt('sensor.thuis_ems_huisverbruik') }}. Besluit: {{ state_attr(B,'reden') }}.
+
+      **Verwacht tot {{ e.e|timestamp_custom('%H:%M') }}: {{ namen[e.k] }}.**{% if ns.b|length > 1 %} Daarna: {{ namen[ns.b[1].k] }}, tot {{ ns.b[1].e|timestamp_custom('%H:%M') }}.{% endif %}{% if z.get('gemeten_w') is not none %} Zon in dit kwartier: Solcast verwacht {{ z.verwacht_w }} W, het plan rekent door de meting met {{ z.plan_w }} W.{% endif %}
+
+      | Van | Tot | Verwachte actie | Gem. vermogen | Energie | Accu aan het eind |
+      |---|---|---|---|---|---|
+      {% for x in ns.b -%}
+      {%- set uur = (x.e-x.a)/3600 -%}
+      | {{ 'nu' if loop.first else x.a|timestamp_custom('%d-%m %H:%M') }} | {{ x.e|timestamp_custom('%H:%M') }} | {{ namen[x.k] }} | {{ ((x.wh/uur)|round(0)|int ~ ' W') if x.k != '-' and uur > 0 else '–' }} | {{ ('%.2f'|format(x.wh/1000) ~ ' kWh') if x.k != '-' else '–' }} | {{ x.soc }} % |
+      {% endfor %}
+      Deze tabel is een verwachting op basis van de prijzen, de zonneverwachting en het verwachte verbruik. De gemeten zon en het gemeten verbruik tellen mee voor de eerstvolgende uren. Laden uit zon gebeurt alleen als er werkelijk een overschot is. Aaneengesloten kwartieren met dezelfde actie zijn samengevoegd. **Ontladen** betekent dat de accu het huis voedt; bij **rust** levert het net, omdat de accu leeg is of wordt bewaard voor duurdere uren. De regeling volgt het werkelijke verbruik, dus vermogens kunnen afwijken. Het plan wordt elke minuut herberekend.
+      {% endif %}
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Verwachting van het plan (W en %)
+      show_states: false
+    graph_span: 36h
+    span:
+      start: hour
+    now:
+      show: true
+      label: Nu
+    update_interval: 60s
+    yaxis:
+    - id: vermogen
+      decimals: 0
+    - id: accu
+      opposite: true
+      min: 0
+      max: 100
+      decimals: 0
+    all_series_config:
+      curve: stepline
+      stroke_width: 2
+      show:
+        legend_value: false
+    series:
+    - entity: sensor.thuis_ems_plan
+      name: Verwacht laden uit het net (W)
+      yaxis_id: vermogen
+      type: area
+      opacity: 0.35
+      color: '#0072B2'
+      data_generator: |
+        const f = entity.attributes.verloop;
+        if (!Array.isArray(f) || !f.length) return [];
+        const out = f.map(r => [Number(r[0]) * 1000, Number(r[1])]);
+        out.push([Number(f[f.length - 1][0]) * 1000 + 900000, 0]);
+        return out.filter(x => isFinite(x[0]) && isFinite(x[1]));
+      extend_to: false
+    - entity: sensor.thuis_ems_plan
+      name: Verwacht laden uit zon (W)
+      yaxis_id: vermogen
+      type: area
+      opacity: 0.35
+      color: '#E69F00'
+      data_generator: |
+        const f = entity.attributes.verloop;
+        if (!Array.isArray(f) || !f.length) return [];
+        const out = f.map(r => [Number(r[0]) * 1000, Number(r[2])]);
+        out.push([Number(f[f.length - 1][0]) * 1000 + 900000, 0]);
+        return out.filter(x => isFinite(x[0]) && isFinite(x[1]));
+      extend_to: false
+    - entity: sensor.thuis_ems_plan
+      name: Verwacht ontladen (W, omlaag)
+      yaxis_id: vermogen
+      type: area
+      opacity: 0.35
+      color: '#009E73'
+      data_generator: |
+        const f = entity.attributes.verloop;
+        if (!Array.isArray(f) || !f.length) return [];
+        const out = f.map(r => [Number(r[0]) * 1000, -Number(r[3])]);
+        out.push([Number(f[f.length - 1][0]) * 1000 + 900000, 0]);
+        return out.filter(x => isFinite(x[0]) && isFinite(x[1]));
+      extend_to: false
+    - entity: sensor.thuis_ems_plan
+      name: Verwachte accustand aan het eind van het kwartier (%)
+      yaxis_id: accu
+      type: line
+      curve: straight
+      stroke_dash: 4
+      color: '#CC79A7'
+      data_generator: |
+        const f = entity.attributes.verloop;
+        if (!Array.isArray(f) || !f.length) return [];
+        return f.map(r => [Number(r[0]) * 1000 + 900000, Number(r[4])])
+          .filter(x => isFinite(x[0]) && isFinite(x[1]));
+      extend_to: false
+  - type: horizontal-stack
+    cards:
+    - type: gauge
+      entity: sensor.thuis_ems_laadstand
+      name: Accu
+      unit: '%'
+      min: 0
+      max: 100
+      needle: true
+      severity:
+        red: 0
+        yellow: 15
+        green: 30
+    - type: gauge
+      entity: sensor.thuis_ems_zon
+      name: Zon
+      unit: W
+      min: 0
+      max: 8000
+    - type: gauge
+      entity: sensor.thuis_ems_huisverbruik
+      name: Huis
+      unit: W
+      min: 0
+      max: 9000
+  - type: horizontal-stack
+    cards:
+    - type: gauge
+      entity: sensor.thuis_ems_net
+      name: Net (+ afname / - terug)
+      unit: W
+      min: -9000
+      max: 9000
+      needle: true
+    - type: gauge
+      entity: sensor.thuis_ems_batterij
+      name: Accu (+ laadt / - ontlaadt)
+      unit: W
+      min: -9000
+      max: 9000
+      needle: true
+  - type: entities
+    title: Bediening
+    show_header_toggle: false
+    entities:
+    - entity: switch.thuis_ems_sturen
+      name: Thuis EMS stuurt de batterij
+    - entity: select.thuis_ems_bedrijfsstand
+      name: Bedrijfsstand
+    - entity: button.thuis_ems_noodstop
+      name: Noodstop
+    - entity: button.thuis_ems_noodstop_reset
+      name: Noodstop opheffen
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Vermogens, laatste 12 uur
+      show_states: true
+      colorize_states: true
+    graph_span: 12h
+    update_interval: 30s
+    all_series_config:
+      stroke_width: 2
+      curve: smooth
+      group_by:
+        func: avg
+        duration: 2m
+    yaxis:
+    - decimals: 0
+    series:
+    - entity: sensor.thuis_ems_zon
+      name: Zon
+      color: '#E69F00'
+      type: area
+      opacity: 0.25
+    - entity: sensor.thuis_ems_huisverbruik
+      name: Huis
+      color: '#CC79A7'
+    - entity: sensor.thuis_ems_net
+      name: Net
+      color: '#0072B2'
+    - entity: sensor.thuis_ems_batterij
+      name: Accu
+      color: '#009E73'
+  - type: history-graph
+    title: Wat deed de regeling? (laatste 12 uur)
+    hours_to_show: 12
+    entities:
+    - entity: sensor.thuis_ems_besluit
+      name: Besluit
+    - entity: switch.thuis_ems_sturen
+      name: Thuis EMS stuurt
+    - entity: sensor.thuis_ems_opdracht
+      name: Opdracht (+ laden, − ontladen)
+  - type: markdown
+    title: Zo lees je deze pagina
+    content: |
+      **Tekens.** Bij het **net** betekent plus afname en min teruglevering. Bij de **accu** en de **opdracht** betekent plus laden en min ontladen.
+
+      **Huisverbruik** wordt berekend uit zon, net en accu. Het is geen directe meting.
+
+      **Accu** is het vermogen aan de accukant (gelijkstroom). Door omzetverlies telt het niet precies op met net, zon en huis.
+- title: 💶 Prijzen
+  path: prijzen
+  type: masonry
+  cards:
+  - type: markdown
+    title: Wat zie je hier?
+    content: |
+      De prijzen waarmee het EMS rekent, in euro per kWh. De afnameprijs is inclusief belasting en opslag.
+
+      Een **geschatte** prijs komt uit de marktprijzen die je bij de instellingen kunt kiezen. Zonder die sensor maakt het EMS geen schatting.
+  - type: entities
+    title: Prijs nu
+    show_header_toggle: false
+    entities:
+    - entity: sensor.thuis_ems_prijs
+      name: Afnameprijs dit kwartier
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Afnameprijs in de planperiode (€/kWh)
+      show_states: false
+    graph_span: 36h
+    update_interval: 60s
+    span:
+      start: hour
+    now:
+      show: true
+      label: Nu
+    yaxis:
+    - decimals: 3
+    all_series_config:
+      stroke_width: 2
+      curve: stepline
+      show:
+        legend_value: false
+    series:
+    - entity: sensor.thuis_ems_plan
+      name: Afnameprijs
+      color: '#0072B2'
+      extend_to: false
+      data_generator: |
+        const f = entity.attributes.verloop;
+        if (!Array.isArray(f) || !f.length) return [];
+        return f.filter(r => r[5] !== null).map(r => [Number(r[0]) * 1000, 1 * Number(r[5])]);
+  - type: markdown
+    title: Goedkoopste en duurste kwartieren (komende 24 uur)
+    content: |
+      {%- set f = state_attr('sensor.thuis_ems_plan','verloop') or [] -%}
+      {%- set ns = namespace(rows=[]) -%}{%- set nu = as_timestamp(now()) -%}
+      {%- for r in f if nu - 900 < r[0] < nu + 86400 and is_number(r[5]) -%}{%- set ns.rows = ns.rows + [dict(start=r[0], price=r[5]|float)] -%}{%- endfor -%}
+      {%- if ns.rows|length == 0 -%}
+      Geen prijzen beschikbaar.
+      {%- else -%}
+      {%- set g = ns.rows|sort(attribute='price')|list %}
+      **Goedkoopste 6 kwartieren**
+
+      | Begin | €/kWh |
+      |---|---|
+      {% for r in g[:6] -%}
+      | {{ r.start|timestamp_custom('%d-%m %H:%M') }} | {{ '%.3f'|format(r.price) }} |
+      {% endfor %}
+      **Duurste 6 kwartieren**
+
+      | Begin | €/kWh |
+      |---|---|
+      {% for r in (g|reverse|list)[:6] -%}
+      | {{ r.start|timestamp_custom('%d-%m %H:%M') }} | {{ '%.3f'|format(r.price) }} |
+      {% endfor %}
+      Gebaseerd op {{ ns.rows|length }} kwartieren.
+      {%- endif %}
+  - type: markdown
+    title: Tarief dit kwartier
+    content: |
+      {% set R = 'sensor.thuis_ems_prijs' %}
+      {% if states[R] is none %}Thuis EMS is niet geladen.{% else %}
+      {% macro p(x) %}{{ '%.4f'|format(x|float) ~ ' €/kWh' if is_number(x) else 'onbekend' }}{% endmacro %}
+      | | |
+      |---|---|
+      | Model nu | {{ state_attr(R,'model') }} |
+      | Afnameprijs dit kwartier | {{ p(states(R)) }} |
+      | Teruglevering onder 7.500 kWh | {{ p(state_attr(R,'zon')) }} |
+      | Teruglevering daarboven | {{ p(state_attr(R,'basis')) }} |
+      | Teruggeleverd dit jaar | {{ state_attr(R,'teruggeleverd_dit_jaar_kwh') ~ ' kWh' if state_attr(R,'teruggeleverd_dit_jaar_kwh') is not none else 'onbekend' }} |
+      | Bron van de prijs | {{ state_attr(R,'bron') }} |
+      | Status | {{ state_attr(R,'status') }} |
+      {% if state_attr(R,'betwist') %}
+
+      ⚠️ De marktprijs ligt tussen − € 0,02 en € 0,00. Zonneplan noemt daarvoor twee regels. De planner gebruikt de laagste.
+      {% endif %}{% endif %}
+  - type: markdown
+    title: Hoe teruglevering telt
+    content: |
+      | Periode | Wat het EMS doet |
+      |---|---|
+      | Tot 1 januari 2027 | Saldering: teruglevering is evenveel waard als afname. |
+      | Vanaf 1 januari 2027 | Terugleverprijs per kwartier uit de prognose van Zonneplan. Boven 7.500 kWh per jaar geldt de basisprijs, zonder bonus. |
+
+      Begin je midden in het jaar, vul dan bij de instellingen in hoeveel je al hebt teruggeleverd. Is een prijs onbekend, dan blijft hij onbekend. Hij wordt nooit nul.
+- title: 📋 Plan & regeling
+  path: plan
+  type: masonry
+  cards:
+  - type: markdown
+    title: Wat zie je hier?
+    content: |
+      De details van het plan en van de regeling die het uitvoert. Wat de accu de komende uren gaat doen, staat op het tabblad Nu. Bediening staat op de tabbladen Nu en Instellingen.
+  - type: markdown
+    title: Het plan
+    content: |
+      {% set B = 'sensor.thuis_ems_besluit' %}{% set P = 'sensor.thuis_ems_plan' %}
+      {% if states[B] is none or states[P] is none %}
+      Thuis EMS is niet geladen. Zijn sensoren ontbreken.
+      {% else %}
+      {% set pp = state_attr(P,'planperiode') or [none,none] %}
+      {% set lft = as_timestamp(now()) - as_timestamp(state_attr(P,'berekend'),0) %}
+      | | |
+      |---|---|
+      | Reden | **{{ states(P) }}** |
+      | Planperiode | {{ as_timestamp(pp[0],0)|timestamp_custom('%d-%m %H:%M') }} tot {{ as_timestamp(pp[1],0)|timestamp_custom('%d-%m %H:%M') }} |
+      | Berekend om | {{ as_timestamp(state_attr(P,'berekend'),0)|timestamp_custom('%H:%M') }} {{ '✅' if lft <= 240 else '⚠️ te oud (het plan geldt 3 minuten)' }} |
+      | Kwartieren met prijs | {{ state_attr(P,'kwartieren_met_prijs') }}, waarvan geschat: {{ state_attr(P,'kwartieren_geschat') }} |
+      | Kwartieren zonder prijs | {{ (state_attr(P,'ontbrekende_kwartieren') or [])|length }} |
+      | Netladen nu | {{ 'ja, tot ' ~ state_attr(P,'laaddoel') ~ ' %' if state_attr(P,'netladen') else 'nee' }} |
+      | Reserve | {{ state_attr(P,'reserve') }} % |
+      | Rekentijd | {{ (state_attr(P,'rekentijd') or {}).get('plan_s','–') }} s |
+      {% if state_attr(P,'fout') %}
+
+      ⚠️ {{ state_attr(P,'fout') }}
+      {% endif %}{% set l = state_attr(P,'netladen_later') or [] %}
+      {% if l|length %}
+
+      **Netladen gepland:** {% for x in l[:16] %}{{ as_timestamp(x[0],0)|timestamp_custom('%d-%m %H:%M') }} ({{ x[1] }} kWh){{ ', ' if not loop.last }}{% endfor %}
+      {% endif %}
+      {% endif %}
+  - type: markdown
+    title: Kosten en dekking van het plan
+    content: |
+      {% set B = 'sensor.thuis_ems_besluit' %}{% set P = 'sensor.thuis_ems_plan' %}
+      {% if states[B] is none or states[P] is none %}
+      Thuis EMS is niet geladen. Zijn sensoren ontbreken.
+      {% else %}
+      {% set k = state_attr(P,'kosten_verwacht') or {} %}{% set d = state_attr(P,'dekking') or {} %}
+      {% macro eur(x) %}{{ '€ %.2f'|format(x|float) if is_number(x) else '–' }}{% endmacro %}
+      | Verwachte kosten in de planperiode | |
+      |---|---|
+      | Met dit plan | **{{ eur(k.get('verwacht')) }}** |
+      | Verwachte zon en verbruik, met netladen | {{ eur(k.get('met_netladen')) }} |
+      | Idem, zonder netladen | {{ eur(k.get('zonder_netladen')) }} |
+      | Zonder batterij | {{ eur(k.get('zonder_batterij')) }} |
+      | Voorraad aan het eind | {{ k.get('eindvoorraad') }} kWh, waarde {{ eur(k.get('eindprijs')) }} per kWh |
+
+      | Dekking, voorzichtig gerekend (weinig zon, veel verbruik) | |
+      |---|---|
+      | Nodig tot de volgende laadkans | {{ d.get('behoefte_kwh') }} kWh |
+      | Beschikbaar boven de stopgrens | {{ d.get('beschikbaar_kwh') }} kWh |
+      | Verwacht uit het net | {{ d.get('tekort_kwh') }} kWh |
+      | Oorzaak | {{ d.get('oorzaak') }} |
+
+      Dit zijn berekeningen, geen gemeten besparing. De kosten zijn verminderd met de waarde van de voorraad aan het eind.
+      {% endif %}
+  - type: markdown
+    title: De regeling
+    content: |
+      {% set B = 'sensor.thuis_ems_besluit' %}{% set P = 'sensor.thuis_ems_plan' %}
+      {% if states[B] is none or states[P] is none %}
+      Thuis EMS is niet geladen. Zijn sensoren ontbreken.
+      {% else %}
+      {% set u = state_attr(B,'uitvoering') %}{% set u = u if u is mapping else {} %}{% set h = state_attr(B,'handbediening') %}
+      | | |
+      |---|---|
+      | Besluit | **{{ states(B) }}** (niveau {{ state_attr(B,'niveau') }}) |
+      | Reden | {{ state_attr(B,'reden') }} |
+      | Gevraagd / toegestaan / opdracht | {{ state_attr(B,'gevraagd_w') }} / {{ state_attr(B,'toegestaan_w') }} / {{ state_attr(B,'opdracht_w') }} W |
+      | Gemeten accu (+ laden) | {{ state_attr(B,'gemeten_batterij_w') }} W |
+      | Waarvan zon / net | {{ state_attr(B,'zon_w') }} / {{ state_attr(B,'net_w') }} W |
+      | Grens laden | {{ state_attr(B,'max_laden_w') }} W ({{ state_attr(B,'grens_laden') }}) |
+      | Grens ontladen | {{ state_attr(B,'max_ontladen_w') }} W ({{ state_attr(B,'grens_ontladen') }}) |
+      | Prijsblokkade | {{ state_attr(B,'prijsblokkade') or 'nee' }} |
+      | Uitvoering | {{ u.get('fase','–') }}{{ ', mislukte pogingen: ' ~ u.get('pogingen') if u.get('pogingen') else '' }} |
+      | Handbediening | {{ h.get('actie') ~ ' ' ~ h.get('w') ~ ' W tot ' ~ as_timestamp(h.get('tot'),0)|timestamp_custom('%H:%M') if h is mapping else 'nee' }} |
+      {% set t = u.get('tellers') %}{% if t is mapping %}
+
+      Sinds de start: {{ t.get('starts') }} keer gestart, {{ t.get('herstarts') }} keer vernieuwd, {{ t.get('weggevallen') }} keer weggevallen, {{ t.get('herschreven') }} keer een vermogen opnieuw geschreven, {{ t.get('vreemd') }} keer een vreemde opdracht gestopt.
+      {% endif %}
+      {% endif %}
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Opdracht en resultaat, laatste 6 uur (W)
+      show_states: false
+    graph_span: 6h
+    update_interval: 60s
+    yaxis:
+    - decimals: 0
+    all_series_config:
+      stroke_width: 2
+      curve: stepline
+      show:
+        legend_value: false
+    series:
+    - entity: sensor.thuis_ems_opdracht
+      name: Opdracht (+ laden)
+      color: '#0072B2'
+    - entity: sensor.thuis_ems_batterij
+      name: Gemeten accu (+ laden)
+      color: '#009E73'
+  - type: markdown
+    title: Stand van de omvormer
+    content: |
+      {% set o = state_attr('sensor.thuis_ems_diagnose','omvormer') or {} %}
+      | | Nu in de omvormer |
+      |---|---|
+      | Geforceerd laden | {{ o.get('laden_schakelaar','–') }}, {{ o.get('laden_vermogen','–') }} W |
+      | Geforceerd ontladen | {{ o.get('ontladen_schakelaar','–') }}, {{ o.get('ontladen_vermogen','–') }} W |
+
+      Ververst elke minuut.
+  - type: entities
+    title: Omvormer en vrijgave (alleen lezen)
+    show_header_toggle: false
+    entities:
+    - entity: binary_sensor.thuis_ems_stuurt
+      name: Thuis EMS stuurt
+      type: simple-entity
+    - entity: binary_sensor.thuis_ems_noodstop_actief
+      name: Noodstop actief
+      type: simple-entity
+    - entity: binary_sensor.thuis_ems_storing
+      name: Kritieke afwijking
+      type: simple-entity
+  - type: markdown
+    title: Niveau en reden lezen
+    content: |
+      Elk besluit heeft een **niveau**. Een lager getal gaat altijd voor.
+
+      | Niveau | Betekenis |
+      |---|---|
+      | 1 | Veiligheid: noodstop of een meting die ontbreekt. De batterij staat stil. |
+      | 2 | Technische grens: laadstand, BMS, temperatuur, hoogste vermogen of de stroom per fase. |
+      | 3 | Vaste regel: zonneoverschot altijd laden, niet naar het net ontladen, niet ontladen bij een negatieve prijs. Ook handbediening. |
+      | 4 | Kosten: het plan bepaalt netladen en de reserve. |
+
+      | Reden | Betekenis |
+      |---|---|
+      | `huisondersteuning` | De accu levert wat het huis tekortkomt. |
+      | `overschot laden` | Zonneoverschot gaat de accu in. |
+      | `gepland netladen` | Laden uit het net volgens het plan. |
+      | `bijladen op de ondergrens …` | De accu is op de ondergrens en laadt 1 % bij. |
+      | `laadstand … bij reserve …` | De accu wordt bewaard voor duurdere uren, of is leeg. |
+      | `negatieve afnameprijs …` | Ontladen is geblokkeerd. |
+      | `geen geldige fasemeting` | Zonder vermogen, stroom en spanning van alle drie de fasen staat de accu stil. |
+      | `omvormer niet te bedienen: …` | De RC-schakelaars, vermogens of eindtijden zijn niet beschikbaar. |
+      | `geen geldige meting: …` | De netmeter of de omvormer geeft geen verse waarde. |
+      | `vrijwel geen huistekort, opdracht op 10 W` | Kort aanhouden voordat de opdracht stopt. |
+- title: ☀️ Zon & huis
+  path: zon-huis
+  type: masonry
+  cards:
+  - type: markdown
+    title: Wat zie je hier?
+    content: |
+      De zonne-opbrengst, de verwachting daarvan en het verbruik van de woning. De planner gebruikt dit om te bepalen hoeveel energie de accu nodig heeft.
+
+      - **Verwachting** komt van Solcast: weinig, verwacht en veel zon. Het EMS rekent met alle drie en corrigeert ze pas na 14 geldige dagen.
+      - **Verbruik** leert het EMS per uur uit de laatste 14 metingen. Tot er genoeg metingen zijn, rekent het met een aangenomen profiel. Heb je een energieteller van de airco gekozen, dan telt die apart mee.
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Verwacht verbruik en zon (W)
+      show_states: false
+    graph_span: 36h
+    span:
+      start: hour
+    now:
+      show: true
+      label: Nu
+    update_interval: 60s
+    yaxis:
+    - min: 0
+      decimals: 0
+    all_series_config:
+      curve: stepline
+      stroke_width: 2
+      show:
+        legend_value: false
+    series:
+    - entity: sensor.thuis_ems_plan
+      name: Verwacht verbruik
+      color: '#CC79A7'
+      extend_to: false
+      data_generator: |
+        const f = entity.attributes.verloop;
+        if (!Array.isArray(f) || !f.length) return [];
+        const out = f.map(r => [Number(r[0]) * 1000, Number(r[7])]);
+        out.push([Number(f[f.length - 1][0]) * 1000 + 900000, 0]);
+        return out.filter(x => isFinite(x[0]) && isFinite(x[1]));
+    - entity: sensor.thuis_ems_plan
+      name: Verwachte zon
+      color: '#E69F00'
+      type: area
+      opacity: 0.25
+      extend_to: false
+      data_generator: |
+        const f = entity.attributes.verloop;
+        if (!Array.isArray(f) || !f.length) return [];
+        const out = f.map(r => [Number(r[0]) * 1000, Number(r[8])]);
+        out.push([Number(f[f.length - 1][0]) * 1000 + 900000, 0]);
+        return out.filter(x => isFinite(x[0]) && isFinite(x[1]));
+  - type: markdown
+    title: Verwacht verbruik per dagdeel
+    content: |
+      {% set f = state_attr('sensor.thuis_ems_plan','verloop') %}
+      {% set f = f if f is sequence and f is not string else [] %}
+      {% set nu = as_timestamp(now()) %}
+      {% set namen = ['Nacht (00-06)','Ochtend (06-12)','Middag (12-18)','Avond (18-24)'] %}
+      {% set ns = namespace(v=[0,0,0,0],z=[0,0,0,0],n=0) %}
+      {% for r in f if r|length >= 9 and nu - 900 < r[0] < nu + 86400 %}
+        {% set d = (r[0]|timestamp_custom('%H')|int) // 6 %}
+        {% set ns.v = ns.v[:d] + [ns.v[d] + r[7]/4000] + ns.v[d+1:] %}{% set ns.z = ns.z[:d] + [ns.z[d] + r[8]/4000] + ns.z[d+1:] %}{% set ns.n = ns.n + 1 %}
+      {% endfor %}
+      {% if ns.n == 0 %}Er is geen plan.{% else %}
+      {% set top = [ns.v|max, 0.1]|max %}
+      | Dagdeel | Verbruik | | Zon |
+      |---|---|---|---|
+      {% for i in range(4) -%}
+      | {{ namen[i] }} | {{ '%.1f'|format(ns.v[i]) }} kWh | {{ '█' * ((ns.v[i]/top*14)|round(0)|int) }} | {{ '%.1f'|format(ns.z[i]) }} kWh |
+      {% endfor %}
+      Over de komende {{ (ns.n/4)|round(0)|int }} uur, zover de prijzen bekend zijn. Verwachte waarden, geen meting.
+      {% endif %}
+  - type: markdown
+    title: Hoe goed klopt de prognose?
+    content: |
+      {% set P = 'sensor.thuis_ems_prognose' %}{% set h = state_attr(P,'huisverbruik') or {} %}{% set z = state_attr(P,'zon') or {} %}
+      {% if states[P] is none %}Thuis EMS is niet geladen.{% else %}
+      | Verbruik | |
+      |---|---|
+      | Uren van de dag met genoeg metingen | {{ state_attr(P,'uren_met_voldoende_waarnemingen') }} van 24 |
+      | Gemiddelde fout per uur | {{ h.get('mae') ~ ' kWh' if h.get('mae') is not none else h.get('status') }} |
+      | Fout van een simpel 7-daags gemiddelde | {{ h.get('mae_referentie') ~ ' kWh' if h.get('mae_referentie') is not none else '–' }} |
+      | Niveaucorrectie | {{ state_attr(P,'niveaucorrectie') }} |
+
+      | Zon | |
+      |---|---|
+      | Bron | {{ z.get('bron') }} |
+      | Correctiefactor (1 = geen) | {{ z.get('factor') }} |
+      | Dagen geleerd / nodig | {{ z.get('dagen') }} / {{ z.get('nodig') }} |
+      | Gemiddelde fout per dag | {{ z.get('fout_vandaag_kwh') ~ ' kWh' if z.get('fout_vandaag_kwh') is not none else 'nog onbekend' }} |
+      {% endif %}
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Zon en huisverbruik per kwartier, laatste 24 uur (kWh)
+      show_states: false
+    graph_span: 24h
+    update_interval: 60s
+    yaxis:
+    - decimals: 2
+      min: 0
+    all_series_config:
+      stroke_width: 2
+      curve: stepline
+      show:
+        legend_value: false
+    series:
+    - entity: sensor.thuis_ems_kwartieren
+      name: Zon
+      color: '#E69F00'
+      extend_to: false
+      data_generator: |
+        const f = entity.attributes.rijen;
+        if (!Array.isArray(f) || !f.length) return [];
+        return f.filter(r => r[3] !== null).map(r => [Number(r[0]) * 1000, 1 * Number(r[3])]);
+    - entity: sensor.thuis_ems_kwartieren
+      name: Huis
+      color: '#CC79A7'
+      extend_to: false
+      data_generator: |
+        const f = entity.attributes.rijen;
+        if (!Array.isArray(f) || !f.length) return [];
+        return f.filter(r => r[4] !== null).map(r => [Number(r[0]) * 1000, 1 * Number(r[4])]);
+- title: 🔋 Batterij
+  path: batterij
+  type: masonry
+  cards:
+  - type: entities
+    title: Accu nu
+    show_header_toggle: false
+    entities:
+    - entity: sensor.thuis_ems_laadstand
+      name: Laadstand
+    - entity: sensor.thuis_ems_batterij
+      name: Vermogen (+ laden)
+    - entity: sensor.thuis_ems_temperatuur
+      name: Temperatuur omvormer
+    - entity: sensor.thuis_ems_reserve
+      name: Reserve volgens het plan
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Accustand, laatste 7 dagen
+      show_states: false
+    graph_span: 7d
+    update_interval: 10m
+    yaxis:
+    - min: 0
+      max: 100
+      decimals: 0
+    series:
+    - entity: sensor.thuis_ems_laadstand
+      name: Accustand
+      type: area
+      color: '#009E73'
+      opacity: 0.25
+      stroke_width: 2
+      group_by:
+        func: avg
+        duration: 30m
+    - entity: sensor.thuis_ems_diagnose
+      name: Bovengrens
+      color: '#D55E00'
+      stroke_width: 1
+      curve: stepline
+      data_generator: |
+        const g = entity.attributes.grenzen;
+        if (!g) return [];
+        return [[start.getTime(), g.soc_max], [end.getTime(), g.soc_max]];
+    - entity: sensor.thuis_ems_diagnose
+      name: Stopgrens ontladen
+      color: '#999999'
+      stroke_width: 1
+      curve: stepline
+      data_generator: |
+        const g = entity.attributes.grenzen;
+        if (!g) return [];
+        return [[start.getTime(), g.ontladen_tot], [end.getTime(), g.ontladen_tot]];
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Temperatuur, laatste 24 uur
+      show_states: true
+      colorize_states: true
+    graph_span: 24h
+    update_interval: 5m
+    series:
+    - entity: sensor.thuis_ems_temperatuur
+      name: Temperatuur omvormer
+      color: '#D55E00'
+      stroke_width: 2
+      group_by:
+        func: avg
+        duration: 10m
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Geladen en ontladen per kwartier, laatste 24 uur (kWh)
+      show_states: false
+    graph_span: 24h
+    update_interval: 60s
+    yaxis:
+    - decimals: 2
+    all_series_config:
+      stroke_width: 2
+      curve: stepline
+      show:
+        legend_value: false
+    series:
+    - entity: sensor.thuis_ems_kwartieren
+      name: Geladen
+      color: '#0072B2'
+      extend_to: false
+      data_generator: |
+        const f = entity.attributes.rijen;
+        if (!Array.isArray(f) || !f.length) return [];
+        return f.filter(r => r[5] !== null).map(r => [Number(r[0]) * 1000, 1 * Number(r[5])]);
+    - entity: sensor.thuis_ems_kwartieren
+      name: Ontladen (omlaag)
+      color: '#009E73'
+      extend_to: false
+      data_generator: |
+        const f = entity.attributes.rijen;
+        if (!Array.isArray(f) || !f.length) return [];
+        return f.filter(r => r[6] !== null).map(r => [Number(r[0]) * 1000, -1 * Number(r[6])]);
+- title: 📊 Energie
+  path: energie
+  type: masonry
+  cards:
+  - type: markdown
+    title: Energie in kWh
+    content: |
+      {% set D = 'sensor.thuis_ems_rekening_vandaag' %}{% set g = state_attr(D,'gisteren') or {} %}{% set M = 'sensor.thuis_ems_maand' %}
+      {% macro k(x) %}{{ '%.2f'|format(x|float) if is_number(x) else '–' }}{% endmacro %}
+      | | Vandaag | Gisteren | Deze maand |
+      |---|---|---|---|
+      {% for n, v in [('Afname uit het net','afname'),('Teruglevering','levering'),('Zon opgewekt','opwek'),('Huisverbruik','huis'),('Accu geladen','geladen'),('Accu ontladen','ontladen')] -%}
+      | {{ n }} | {{ k(state_attr(D,v)) }} | {{ k(g.get(v)) }} | {{ k(state_attr(M,v)) }} |
+      {% endfor %}
+      Berekend uit de metingen van het EMS, vanaf het moment van installatie. Accu aan de accukant gemeten.
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Afname en teruglevering per dag (kWh)
+      show_states: false
+    graph_span: 7d
+    span:
+      end: day
+    update_interval: 15m
+    yaxis:
+    - min: 0
+      decimals: 1
+    series:
+    - entity: sensor.thuis_ems_rekening_vandaag
+      attribute: afname
+      name: Afname
+      type: column
+      color: '#0072B2'
+      group_by:
+        func: max
+        duration: 1d
+    - entity: sensor.thuis_ems_rekening_vandaag
+      attribute: levering
+      name: Teruglevering
+      type: column
+      color: '#E69F00'
+      group_by:
+        func: max
+        duration: 1d
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Accu laden en ontladen per dag (kWh)
+      show_states: false
+    graph_span: 7d
+    span:
+      end: day
+    update_interval: 15m
+    yaxis:
+    - min: 0
+      decimals: 1
+    series:
+    - entity: sensor.thuis_ems_rekening_vandaag
+      attribute: geladen
+      name: Geladen
+      type: column
+      color: '#009E73'
+      group_by:
+        func: max
+        duration: 1d
+    - entity: sensor.thuis_ems_rekening_vandaag
+      attribute: ontladen
+      name: Ontladen
+      type: column
+      color: '#CC79A7'
+      group_by:
+        func: max
+        duration: 1d
+- title: 💰 Financieel
+  path: financieel
+  type: masonry
+  cards:
+  - type: markdown
+    title: Wat zie je hier?
+    content: |
+      Het EMS vergelijkt je energierekening met die van dezelfde woning **zonder batterij**. Het verschil is de berekende besparing.
+
+      - **Energierekening**: afname maal de afnameprijs, min de vergoeding voor teruglevering. Vaste kosten zitten er niet in.
+      - **Slijtage**: geladen energie maal de slijtage die je bij de instellingen kiest.
+      - **Voordeel**: besparing min slijtage, gecorrigeerd voor wat er nog in de accu zit.
+      - Een maand krijgt pas een oordeel als zij voorbij is en minstens 98 % is gemeten.
+  - type: markdown
+    title: 'Minimumeis: goedkoper dan zonder batterij'
+    content: |
+      {% set M = 'sensor.thuis_ems_maand' %}{% set d = 'sensor.thuis_ems_rekening_vandaag' %}
+      {% macro eur(x) %}{{ '€ %.2f'|format(x|float) if is_number(x) else '–' }}{% endmacro %}
+      {% if states[M] is none %}Thuis EMS is niet geladen.{% else %}
+      | | Vandaag | Deze maand (voorlopig) |
+      |---|---|---|
+      | Energierekening | {{ eur(states(d)) }} | {{ eur(state_attr(M,'rekening')) }} |
+      | Zelfde woning zonder batterij | {{ eur(state_attr(d,'zonder_batterij')) }} | {{ eur(state_attr(M,'zonder_batterij')) }} |
+      | Slijtage | {{ eur(state_attr(d,'slijtage')) }} | {{ eur(state_attr(M,'slijtage')) }} |
+      | Voordeel na slijtage en voorraad | – | **{{ eur(state_attr(M,'voordeel')) }}** |
+      | Gemeten deel van de tijd | {{ (state_attr(d,'dekking')|float(0)*100)|round(1) }} % | {{ (state_attr(M,'dekking')|float(0)*100)|round(1) }} % |
+
+      **Deze maand:** {{ states(M) }}.
+      {% set a = state_attr(M,'afgesloten_maanden') or {} %}{% if a %}
+
+      | Maand | Oordeel | Voordeel |
+      |---|---|---|
+      {% for m in a|sort|reverse -%}
+      | {{ m }} | {{ a[m].eis }}{{ ': ' ~ a[m].ontbreekt|join('; ') if a[m].ontbreekt else '' }} | {{ eur(a[m].voordeel) }} |
+      {% endfor %}{% endif %}
+      Berekend uit de metingen van het EMS. Het is geen factuur.
+      {% endif %}
+  - type: entities
+    title: Vandaag
+    show_header_toggle: false
+    entities:
+    - entity: sensor.thuis_ems_rekening_vandaag
+      name: Energierekening
+    - entity: sensor.thuis_ems_besparing_vandaag
+      name: Berekende besparing
+    - entity: sensor.thuis_ems_maand
+      name: Minimumeis deze maand
+  - type: markdown
+    title: Sinds de start
+    content: |
+      {% set b = state_attr('sensor.thuis_ems_maand','besparing_sinds_start') %}
+      Berekende besparing sinds de start van dit EMS: **{{ '€ %.2f'|format(b|float) if is_number(b) else 'nog onbekend' }}**, vóór aftrek van slijtage.
+  - type: markdown
+    title: Denkbeeldige batterij
+    content: |
+      {% set V = 'sensor.thuis_ems_schaduwvergelijking' %}
+      Zolang Thuis EMS niet stuurt, rekent het met een denkbeeldige batterij mee. Zo zie je wat het zou hebben gedaan.
+
+      {% if state_attr(V,'verschil') is none %}
+      Stand: {{ states(V) }}.
+      {% else %}
+      | | |
+      |---|---|
+      | Dagen vergeleken | {{ state_attr(V,'dagen') }} |
+      | Werkelijke kosten | € {{ state_attr(V,'werkelijk') }} |
+      | Kosten met dit EMS (berekend) | € {{ state_attr(V,'schaduw') }} |
+      | Zonder batterij | € {{ state_attr(V,'zonder_batterij') }} |
+      | Verschil per dag (plus = dit EMS goedkoper) | € {{ state_attr(V,'verschil_per_dag') }} |
+      {% endif %}
+      De denkbeeldige batterij heeft geen storingen. De uitkomst is dus iets te gunstig.
+- title: 🌙 Nacht
+  path: nacht
+  type: masonry
+  cards:
+  - type: markdown
+    title: Laatste 16 uur per kwartier
+    content: |
+      {% set nu = as_timestamp(now()) %}{% set rows = (state_attr('sensor.thuis_ems_kwartieren','rijen') or [])|selectattr(0,'>',nu-57600)|list %}
+      {% if rows|length == 0 %}
+      Nog geen gegevens. De tabel vult zich vanaf de installatie.
+      {% else %}
+      | Kwartier | Prijs | Geladen | Ontladen | Net | Huis | Gemeten |
+      |---|---|---|---|---|---|---|
+      {% for r in rows|reverse -%}
+      | {{ r[0]|timestamp_custom('%d-%m %H:%M') }} | {{ '%.3f'|format(r[7]) if r[7] is not none else '–' }} | {{ '%.2f'|format(r[5]) }} | {{ '%.2f'|format(r[6]) }} | {{ '%.2f'|format(r[1]-r[2]) }} | {{ '%.2f'|format(r[4]) }} | {{ (r[8]*100)|round(0)|int }} % |
+      {% endfor %}
+      Energie in kWh per kwartier. Bij **net** is plus afname en min teruglevering. Bleef netladen achter bij het plan, dan staat dat bij de meldingen op het tabblad Diagnose.
+      {% endif %}
+  - type: history-graph
+    title: Accu en regeling (laatste 14 uur)
+    hours_to_show: 14
+    entities:
+    - entity: sensor.thuis_ems_laadstand
+      name: Laadstand
+    - entity: sensor.thuis_ems_batterij
+      name: Accuvermogen (+ laden)
+    - entity: sensor.thuis_ems_besluit
+      name: Besluit
+    - entity: sensor.thuis_ems_plan
+      name: Plan
+- title: 🩺 Diagnose
+  path: diagnose
+  type: masonry
+  cards:
+  - type: markdown
+    title: Mag de regeling nu sturen?
+    content: |
+      {% set B = 'sensor.thuis_ems_besluit' %}{% set P = 'sensor.thuis_ems_plan' %}
+      {% if states[B] is none or states[P] is none %}
+      Thuis EMS is niet geladen. Zijn sensoren ontbreken.
+      {% else %}
+      {% set mf = state_attr(B,'meetfouten') %}{% set mf = mf if mf is mapping else {} %}
+      {% set and_ = state_attr('switch.thuis_ems_sturen','andere_regelingen_actief') or [] %}
+      {% set lft = as_timestamp(now()) - as_timestamp(state_attr(P,'berekend'),0) %}
+      {% set regels = [
+        ('Thuis EMS stuurt', is_state('switch.thuis_ems_sturen','on'), 'Zet "Thuis EMS stuurt de batterij" aan op het tabblad Nu.'),
+        ('Geen andere regeling aan', and_|length == 0, 'Aan: ' ~ and_|join(', ') ~ '. Dan weigert Thuis EMS te sturen.'),
+        ('Geen noodstop', is_state('binary_sensor.thuis_ems_noodstop_actief','off'), 'Hef de noodstop op met de knop op het tabblad Nu.'),
+        ('Bedrijfsstand automatisch', is_state('select.thuis_ems_bedrijfsstand','automatisch'), 'De stand is ' ~ states('select.thuis_ems_bedrijfsstand') ~ '.'),
+        ('Omvormer te bedienen', 'niet te bedienen' not in state_attr(B,'reden')|string, 'De RC-schakelaars, vermogens of eindtijden zijn niet beschikbaar.'),
+        ('Metingen geldig', mf|length == 0, mf.values()|join('; ')),
+        ('Plan vers', lft <= 240, 'Het plan is verouderd: geen netladen, wel huisondersteuning.'),
+        ('Prijs bekend', is_number(states('sensor.thuis_ems_prijs')), 'De prijs van dit kwartier is onbekend: alleen huisondersteuning.')
+      ] %}
+      | Voorwaarde | | Als het mis is |
+      |---|---|---|
+      {% for naam, ok, hulp in regels -%}
+      | {{ naam }} | {{ '✅' if ok else '❌' }} | {{ '' if ok else hulp }} |
+      {% endfor %}
+      Nu: **{{ states(B) }}**, {{ state_attr(B,'reden') }}.
+      {% endif %}
+  - type: markdown
+    title: Meldingen
+    content: |
+      {% set M = 'sensor.thuis_ems_meldingen' %}
+      {% for x in state_attr(M,'actief') or [] %}
+      - {{ '🔴 ' if x.kritiek else '🟡 ' }}{{ x.tekst }}{{ '. ' ~ x.gevolg if x.gevolg else '' }}{{ ' ' ~ x.actie if x.actie else '' }} (sinds {{ as_timestamp(x.sinds,0)|timestamp_custom('%d-%m %H:%M') }})
+      {% else %}
+      Geen actieve meldingen.
+      {% endfor %}
+
+      {% set v = state_attr(M,'vandaag') or {} %}{% set n = {'batterij_naar_net':'Accu naar het net','gemist_overschot':'Overschot niet geladen','ontladen_bij_negatieve_prijs':'Ontladen bij negatieve prijs'} %}
+      | Afwijking vandaag | kWh | Langst |
+      |---|---|---|
+      {% for k in n -%}
+      | {{ n[k] }} | {{ '%.2f'|format((v.get(k) or {}).get('kwh',0)) }} | {{ ((v.get(k) or {}).get('langste_s',0))|round(0)|int }} s |
+      {% endfor %}
+      **Laatste gebeurtenissen**
+      {% for r in ((state_attr(M,'logboek') or [])[-15:])|reverse %}
+      - {{ as_timestamp(r[0],0)|timestamp_custom('%d-%m %H:%M') }} · {{ r[1] }}: {{ r[2] }}
+      {%- endfor %}
+  - type: markdown
+    title: Leeftijd van de metingen
+    content: |
+      {% set m = state_attr('sensor.thuis_ems_diagnose','metingen') or [] %}
+      | Meting | Waarde | Leeftijd | Hoogstens | |
+      |---|---|---|---|---|
+      {% for r in m -%}
+      | {{ r[0] }} | {{ r[2] if r[2] is not none else '–' }} {{ r[3] }} | {{ r[4] ~ ' s' if r[4] is not none else '–' }} | {{ r[5] }} s | {{ '✅' if r[6] else '❌' }} |
+      {% endfor %}
+      Ververst elke minuut. Netmeter en accu mogen hoogstens 45 s uit elkaar liggen.
+      {% set e = state_attr('sensor.thuis_ems_diagnose','verkeerde_eenheid') or [] %}{% if e %}
+
+      ⚠️ {{ e|join('; ') }}
+      {% endif %}{% set n = state_attr('sensor.thuis_ems_diagnose','niet_te_bedienen') or [] %}{% if n %}
+
+      ⚠️ Niet te bedienen: {{ n|join(', ') }}
+      {% endif %}
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Stroom per fase, laatste 6 uur (A)
+      show_states: false
+    graph_span: 6h
+    update_interval: 60s
+    yaxis:
+    - decimals: 0
+    all_series_config:
+      stroke_width: 2
+      curve: stepline
+      show:
+        legend_value: false
+    series:
+    - entity: sensor.thuis_ems_stroom_fase_1
+      name: Fase 1
+      color: '#0072B2'
+      group_by:
+        func: max
+        duration: 1m
+    - entity: sensor.thuis_ems_stroom_fase_2
+      name: Fase 2
+      color: '#E69F00'
+      group_by:
+        func: max
+        duration: 1m
+    - entity: sensor.thuis_ems_stroom_fase_3
+      name: Fase 3
+      color: '#009E73'
+      group_by:
+        func: max
+        duration: 1m
+  - type: markdown
+    title: Boekhouding van vandaag
+    content: |
+      {% set D = 'sensor.thuis_ems_rekening_vandaag' %}
+      {% if states[D] is none %}Thuis EMS is niet geladen.{% else %}
+      {% set c = state_attr(D,'controle') or {} %}{% set a = state_attr(D,'afgewezen') or {} %}
+      | | |
+      |---|---|
+      | Gemeten deel van de dag tot nu | {{ (state_attr(D,'dekking')|float(0)*100)|round(1) }} % |
+      | Compleet | {{ 'ja' if state_attr(D,'volledig') else 'nee' }} |
+      | Huisverbruik | {{ state_attr(D,'huis') }} kWh |
+      | Zon | {{ state_attr(D,'opwek') }} kWh |
+      | Accu geladen / ontladen | {{ state_attr(D,'geladen') }} / {{ state_attr(D,'ontladen') }} kWh |
+      | Zonder prijs | {{ state_attr(D,'ongewaardeerd_kwh') }} kWh |
+
+      | Controle | Meter | Thuis EMS | Verschil | |
+      |---|---|---|---|---|
+      {% for k in c -%}
+      | {{ k }} | {{ c[k].meter }} | {{ c[k].ems }} | {{ c[k].verschil }} kWh | {{ '✅' if c[k].akkoord else '❌' }} |
+      {% endfor %}
+      {% if a %}**Afgekeurde metingen:** {% for k in a %}{{ k }} ({{ a[k] }}×){{ ', ' if not loop.last }}{% endfor %}.{% endif %}
+      {% endif %}
+  - type: markdown
+    title: Gekozen entiteiten
+    content: |
+      {% set m = state_attr('sensor.thuis_ems_diagnose','metingen') or [] %}
+      | Meting | Entiteit |
+      |---|---|
+      {% for r in m -%}
+      | {{ r[0] }} | `{{ r[1] }}` |
+      {% endfor %}
+      Versie van het EMS: {{ state_attr('sensor.thuis_ems_diagnose','versie') }}. Wijzigen kan via Instellingen, Apparaten en diensten, Thuis EMS, Opnieuw configureren.
+  - type: entities
+    title: Ruwe waarden
+    show_header_toggle: false
+    entities:
+    - entity: sensor.thuis_ems_besluit
+      name: Besluit
+    - entity: sensor.thuis_ems_plan
+      name: Plan
+    - entity: sensor.thuis_ems_meldingen
+      name: Aantal meldingen
+    - entity: sensor.thuis_ems_prognose
+      name: Prognose
+    - entity: sensor.thuis_ems_diagnose
+      name: Metingen te oud of ongeldig
+    - entity: sensor.thuis_ems_kwartieren
+      name: Gemeten kwartieren
+  - type: markdown
+    title: Bij een probleem
+    content: |
+      | Je ziet | Mogelijke oorzaak | Kijk hier |
+      |---|---|---|
+      | De accu doet niets | Een voorwaarde bij "Mag de regeling nu sturen?" staat op ❌, of de accu zit op de reserve | Deze pagina en "De regeling" op het tabblad Plan |
+      | Laadt niet uit het net bij een lage prijs | Laden loont niet, het doel is bereikt, of een fase heeft geen ruimte | Tabblad Plan: "Kosten en dekking" en "Grens laden" |
+      | Plan is verouderd | Rekenen mislukt of geen prijs voor dit kwartier | "Het plan" op het tabblad Plan, en het logboek van Home Assistant |
+      | Meting te oud | Netmeter of omvormer antwoordt niet | "Leeftijd van de metingen" |
+      | Vermogen heeft het verkeerde teken | "Plus betekent ontladen" staat verkeerd | Zet sturen uit en kies Opnieuw configureren |
+      | Terug naar je oude regeling | – | Zet "Thuis EMS stuurt de batterij" uit en wacht tot beide schakelaars van de omvormer uit staan |
+- title: ⚙️ Instellingen
+  path: instellingen
+  type: masonry
+  cards:
+  - type: markdown
+    title: Let op
+    content: |
+      Entiteiten en grenzen wijzig je via Instellingen, Apparaten en diensten, Thuis EMS, **Opnieuw configureren**. Daarna staat sturen uit en zet je het zelf weer aan. De grenzen voor laadstand, vermogen en fase kunnen alleen strenger worden.
+  - type: entities
+    title: Bediening
+    show_header_toggle: false
+    entities:
+    - entity: switch.thuis_ems_sturen
+      name: Thuis EMS stuurt de batterij
+    - entity: select.thuis_ems_bedrijfsstand
+      name: Bedrijfsstand
+    - entity: button.thuis_ems_noodstop
+      name: Noodstop
+    - entity: button.thuis_ems_noodstop_reset
+      name: Noodstop opheffen
+  - type: entities
+    title: Tijdelijk met de hand
+    show_header_toggle: false
+    entities:
+    - entity: number.thuis_ems_hand_vermogen
+      name: Vermogen
+    - entity: number.thuis_ems_hand_duur
+      name: Duur
+    - entity: button.thuis_ems_hand_laden
+      name: Laden
+    - entity: button.thuis_ems_hand_ontladen
+      name: Ontladen
+    - entity: button.thuis_ems_hand_rust
+      name: Rust
+    - entity: button.thuis_ems_kopie
+      name: Reservekopie maken
+  - type: markdown
+    title: Zo is het EMS ingesteld
+    content: |
+      {% if states["sensor.thuis_ems_besluit"] is none %}
+      Thuis EMS is niet geladen.
+      {% else %}
+      {% set g = state_attr('sensor.thuis_ems_diagnose','grenzen') or {} %}
+      | Instelling | Waarde |
+      |---|---|
+      | Ontladen tot | {{ g.get('ontladen_tot') }} % |
+      | Laden tot | {{ g.get('soc_max') }} % |
+      | Bijladen op de ondergrens | {{ 'ja, met ' ~ g.get('bijladen_w') ~ ' W' if g.get('bijladen') else 'nee' }} |
+      | Hoogste vermogen | {{ g.get('max_w') }} W |
+      | Werkgrens per fase | {{ g.get('fase_werkgrens_a') }} A bij een zekering van {{ g.get('fase_a') }} A |
+      | Capaciteit | {{ g.get('capaciteit_kwh') }} kWh |
+      | Rendement heen en terug | {{ (g.get('rendement',0)*100)|round(0)|int }} % |
+      | Slijtage | € {{ g.get('slijtage') }} per geladen kWh |
+      {% endif %}
+  - type: markdown
+    title: Bedrijfsstanden
+    content: |
+      | Stand | Wat het doet |
+      |---|---|
+      | `automatisch` | Alles volgens plan. |
+      | `hand` | Tijdelijk laden, ontladen of rust. Daarna vanzelf terug naar automatisch. Zonneoverschot blijft laden. |
+      | `uit` | Alleen zonneoverschot laden en bijladen op de ondergrens. |
+      | `vrijgegeven` | Geen enkele opdracht, ook geen overschot laden. |
+
+      Wil je zelf of met een andere automatisering sturen, zet dan eerst "Thuis EMS stuurt de batterij" uit en wacht tot beide schakelaars van de omvormer uit staan. Daarna grijpt het EMS niet meer in.
+- title: ❓ Uitleg
+  path: uitleg
+  type: masonry
+  cards:
+  - type: markdown
+    title: Zo werkt Thuis EMS
+    content: |
+      **1. Meten.** Bij elke nieuwe netmeting (ongeveer elke 10 seconden) leest het EMS het netvermogen, de drie fasen, de zon en de accu.
+
+      **2. Plannen.** Elke minuut rekent het EMS het goedkoopste plan uit over alle kwartieren met een bekende prijs. Dat gebeurt met drie verwachtingen: weinig zon en veel verbruik, verwacht, en veel zon en weinig verbruik.
+
+      **3. Regelen.** De regeling volgt het werkelijke verbruik en de werkelijke zon. Het plan bepaalt alleen de reserve en wanneer er uit het net wordt geladen.
+
+      **4. Uitvoeren.** De omvormer krijgt een opdracht met een vermogen, nooit in twee richtingen tegelijk. Elke 240 seconden wordt de opdracht vernieuwd, omdat de omvormer haar na 278 tot 323 seconden laat vervallen.
+  - type: markdown
+    title: Vaste regels
+    content: |
+      - **Zonneoverschot gaat altijd de accu in**, tot de bovengrens, ongeacht de prijs.
+      - **De accu levert niet bewust aan het net.** Ontladen volgt alleen wat het huis tekortkomt. Kort kan er iets teruggaan als het verbruik plotseling daalt.
+      - **Bij een negatieve prijs ontlaadt de accu niet.**
+      - **Laden uit het net** gebeurt alleen als dat na verlies en slijtage goedkoper is, of om op de ondergrens bij te laden.
+      - **Zonder geldige fasemeting staat de accu stil**, omdat de zekering dan niet te bewaken is. Vermogen, stroom en spanning van alle drie de fasen zijn nodig.
+      - **Meldt een fase de waarde van de zekering of meer, dan gaat de accu naar 0 W** in de richting die deze fase extra belast. De andere richting ontlast de fase en mag wel.
+      - **Bij kou of hitte** gaat het vermogen omlaag.
+      - **Eén regelaar.** Staat een andere regeling aan die je bij de instellingen hebt gekozen, dan stopt het EMS.
+  - type: markdown
+    title: Begrippen
+    content: |
+      | Begrip | Betekenis |
+      |---|---|
+      | **Reserve** | Tot deze stand mag de accu nu ontladen. Wat daaronder zit, is later meer waard. |
+      | **Laaddoel** | Tot deze stand laadt de accu nu uit het net. |
+      | **Planperiode** | Van nu tot het einde van de bekende prijzen. |
+      | **Dekking** | Of de accu genoeg heeft tot de volgende laadkans. |
+      | **SoC** | De accustand in procenten. |
+      | **DC en AC** | Gelijkstroom (accukant) en wisselstroom (huis- en netkant). |
+      | **RC-opdracht** | De opdracht waarmee Home Assistant de omvormer laat laden of ontladen. |
+      | **Niveau** | 1 veiligheid, 2 techniek, 3 vaste regel, 4 kosten. |
+  - type: markdown
+    title: Redenen van het plan
+    content: |
+      | Reden | Betekenis |
+      |---|---|
+      | `netladen: nu goedkoper dan later` | Er wordt nu uit het net geladen voor duurdere uren. |
+      | `wachten op goedkoper kwartier` | Laden is later gepland. |
+      | `netladen loont niet` | De accu dekt niet alles, maar laden is na verlies en slijtage duurder. |
+      | `voldoende voorraad` | De accu heeft genoeg. |
+      | `ontladen geblokkeerd: negatieve afnameprijs` | Het huis gebruikt nu stroom uit het net. |
+  - type: markdown
+    title: Als er iets uitvalt
+    content: |
+      | Wat valt uit | Wat Thuis EMS doet |
+      |---|---|
+      | Netmeter of omvormer | Beide richtingen uit, met melding |
+      | Fasemeting, BMS of temperatuur | Accu staat stil, met melding |
+      | Verbinding met de omvormer | Geen opdrachten, met melding. Na terugkeer eerst beide richtingen uit |
+      | Omvormer neemt een vermogen niet over | Opnieuw schrijven; blijft het te hoog, dan stoppen |
+      | Prijzen | Het huis wordt ondersteund, geen netladen |
+      | Zonverwachting | Rekenen met de laagste opwek van de laatste dagen |
+      | Home Assistant sluit af | Beide richtingen uit |
+      | Home Assistant valt hard uit | De lopende opdracht vervalt vanzelf na hoogstens 323 seconden. Dat is gemeten aan één omvormer. |

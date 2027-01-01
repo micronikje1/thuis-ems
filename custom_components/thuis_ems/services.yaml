@@ -1,0 +1,48 @@
+noodstop:
+  name: Noodstop
+  description: Zet beide richtingen direct uit en vergrendelt. Opheffen kan alleen met reset_noodstop.
+  fields:
+    reden:
+      name: Reden
+      description: Komt in het logboek.
+      example: rookmelder
+      selector:
+        text:
+reset_noodstop:
+  name: Noodstop opheffen
+  description: Lukt alleen als de stop is bevestigd en geen blokkering actief is.
+hand:
+  name: Handbediening
+  description: Tijdelijke opdracht met eindtijd. Alle grenzen, het overschotladen en de prijsblokkering blijven gelden.
+  fields:
+    actie:
+      name: Actie
+      description: laden, ontladen (alleen huisondersteuning) of rust.
+      required: true
+      selector:
+        select:
+          options: [laden, ontladen, rust]
+    vermogen:
+      name: Vermogen
+      description: W aan de batterijzijde.
+      selector:
+        number: {min: 0, max: 9000, step: 10, unit_of_measurement: W}
+    minuten:
+      name: Duur
+      description: Daarna geldt weer automatisch bedrijf.
+      required: true
+      selector:
+        number: {min: 1, max: 240, unit_of_measurement: min}
+maak_kopie:
+  name: Reservekopie maken
+  description: Schrijft stand, prijzen, leerdata en boekhouding naar de map thuis_ems_kopie.
+herstel_kopie:
+  name: Reservekopie terugzetten
+  description: Stopt eerst, zet leerdata en boekhouding terug en geeft daarna geen opdrachten.
+  fields:
+    bestand:
+      name: Bestand
+      description: Bestandsnaam in de map thuis_ems_kopie.
+      required: true
+      selector:
+        text:
