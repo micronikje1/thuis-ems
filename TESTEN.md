@@ -31,6 +31,6 @@ python -m unittest test_doelen test_kring
 De toetsen in Home Assistant draaien op Linux:
 
 ```
-pip install pytest-homeassistant-custom-component
+pip install pytest-homeassistant-custom-component==0.13.375 habluetooth==7.1.2
 pytest
 ```
